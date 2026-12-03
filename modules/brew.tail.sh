@@ -18,7 +18,8 @@ printf -v BIN_BREW_EXPORTED_VARS_REGEX '%s|' "${BIN_BREW_EXPORTED_VARS[@]}"
 BIN_BREW_EXPORTED_VARS_REGEX="^(${BIN_BREW_EXPORTED_VARS_REGEX%|})(=|$)"
 
 # Load Homebrew's variable configuration files from disk.
-export_homebrew_env_file() {
+export_homebrew_env_file()
+{
   local env_file
 
   env_file="${1}"
