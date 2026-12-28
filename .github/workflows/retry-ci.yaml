@@ -1,0 +1,68 @@
+name: Retry dropped CI jobs
+
+# GitHub cancels a job when no macOS runner picks it up in time. The run then
+# reports failure although nothing was tested, and a required check that never
+# ran blocks auto-merge. Rerun those jobs; leave genuine failures alone.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    # Backstop for completions that emit no workflow_run event
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: retry-ci
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MAX_ATTEMPTS: 20
+        run: |
+          set -Eeuo pipefail
+
+          retry_latest() {
+            local branch=$1 event=$2 run id attempt jobs
+            run=$(gh run list --workflow ci.yaml --branch "$branch" --event "$event" \
+              --limit 1 --json databaseId,attempt,conclusion \
+              --jq '.[] | select(.conclusion == "failure") | "\(.databaseId) \(.attempt)"')
+            [[ -n "$run" ]] || return 0
+            read -r id attempt <<<"$run"
+
+            # A dropped job is cancelled with no steps. Anything else that did
+            # not succeed is a real result.
+            jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+                | if .conclusion == "cancelled" and (.steps | length) == 0
+                  then "dropped" else "failed" end')
+            if [[ "$jobs" != *dropped* || "$jobs" == *failed* ]]; then
+              echo "$branch: run $id has a genuine failure"
+            elif (( attempt >= MAX_ATTEMPTS )); then
+              echo "::error::$branch: run $id still has no runner after $attempt attempts"
+              return 1
+            else
+              echo "$branch: rerunning dropped jobs in run $id (attempt $attempt)"
+              gh run rerun "$id" --failed
+            fi
+          }
+
+          status=0
+          retry_latest main push || status=1
+          branches=$(gh pr list --state open --limit 100 --json headRefName,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | .headRefName')
+          while IFS= read -r branch; do
+            [[ -z "$branch" ]] || retry_latest "$branch" pull_request || status=1
+          done <<<"$branches"
+          exit "$status"
