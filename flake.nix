@@ -3,7 +3,7 @@
 
   inputs = {
     brew-src = {
-      url = "github:Homebrew/brew/7.0.24";
+      url = "github:Homebrew/brew/7.0.25";
       flake = false;
     };
   };
